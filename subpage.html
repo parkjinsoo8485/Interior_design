@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>바로냄 - 서브페이지 클론</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="subpage.css">
+</head>
+<body class="subpage-body">
+  <header class="subpage-header">
+    <div class="left-tools">
+      <button id="backBtn" class="subpage-btn">목록으로</button>
+      <button id="reloadBtn" class="subpage-btn subpage-btn-secondary">새로고침</button>
+    </div>
+    <div id="subTitle" class="subpage-title">서브페이지</div>
+  </header>
+
+  <div id="subStatus" class="status-message" aria-live="polite"></div>
+
+  <main class="subpage-main">
+    <div id="subContent" class="subpage-content"></div>
+  </main>
+
+  <script src="subpage.js?v=20260322-1"></script>
+</body>
+</html>

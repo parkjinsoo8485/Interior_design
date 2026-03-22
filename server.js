@@ -1,0 +1,884 @@
+﻿import express from "express";
+import axios from "axios";
+import * as cheerio from "cheerio";
+import path from "path";
+import { fileURLToPath } from "url";
+import crypto from "crypto";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const port = process.env.PORT || 4173;
+
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(express.static(__dirname));
+
+const BASE_URL = "https://balonaem.com";
+const SESSION_TTL_MS = 30 * 60 * 1000;
+const CLIENT_COOKIE_NAME = "CLONE_SID";
+const client = axios.create({
+  baseURL: BASE_URL,
+  timeout: 12000,
+  headers: {
+    "User-Agent": "Mozilla/5.0 Codex Clone"
+  }
+});
+
+const sessionStore = new Map();
+
+function parseCookies(req) {
+  const raw = req.headers.cookie || "";
+  return raw
+    .split(";")
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .reduce((acc, chunk) => {
+      const idx = chunk.indexOf("=");
+      if (idx <= 0) return acc;
+      const key = chunk.slice(0, idx).trim();
+      const val = chunk.slice(idx + 1).trim();
+      acc[key] = decodeURIComponent(val);
+      return acc;
+    }, {});
+}
+
+function makeClientSid() {
+  return crypto.randomBytes(18).toString("hex");
+}
+
+function getClientSession(req) {
+  const now = Date.now();
+  const entry = sessionStore.get(req.clientSid);
+  if (!entry) return null;
+  if (now - entry.lastUsedAt > SESSION_TTL_MS) {
+    sessionStore.delete(req.clientSid);
+    return null;
+  }
+  entry.lastUsedAt = now;
+  return entry;
+}
+
+function setClientSession(req, patch) {
+  const current = getClientSession(req) || {};
+  sessionStore.set(req.clientSid, {
+    ...current,
+    ...patch,
+    lastUsedAt: Date.now()
+  });
+}
+
+function authHeaders(req) {
+  const session = getClientSession(req);
+  if (!session?.phpSess) return {};
+  return { Cookie: session.phpSess };
+}
+
+function parseQueryString(html) {
+  const result = {};
+  const rx = /queryString\.(\w+)\s*=\s*'([^']*)';/g;
+  let match = rx.exec(html);
+  while (match) {
+    result[match[1]] = match[2];
+    match = rx.exec(html);
+  }
+  return result;
+}
+
+function parseTotalItems(html) {
+  const match = html.match(/totalItems:\s*(\d+)/);
+  return match ? Number(match[1]) : 0;
+}
+
+function normalizeEstimateRowHtml(rowHtml) {
+  return rowHtml.replace(
+    /onchange="update_info\('(\d+)'\s*,\s*'([^']+)'\s*,\s*\$\('option:selected', this\)\.val\(\)\);"/g,
+    'onchange="update_info(\'$1\', \'$2\', this.value);"'
+  );
+}
+
+function parseEstimateRows(html) {
+  const $ = cheerio.load(html);
+  const rows = [];
+  $(".sett_table.basic_table .item_box").each((_, el) => {
+    const cls = ($(el).attr("class") || "").trim();
+    if (cls.includes("item_tit")) return;
+    const raw = $.html(el);
+    const ciMatch = raw.match(/(?:copy_row|delete_row|contract_row|update_info)\('?([0-9]+)'?/);
+    rows.push({
+      cIndex: ciMatch ? Number(ciMatch[1]) : null,
+      html: normalizeEstimateRowHtml(raw)
+    });
+  });
+  return rows;
+}
+
+function parseContractRows(html) {
+  const $ = cheerio.load(html);
+  let headerHtml = "";
+  const rows = [];
+  $(".sett_table.basic_table .item_box").each((_, el) => {
+    const cls = ($(el).attr("class") || "").trim();
+    const raw = $.html(el);
+    if (cls.includes("item_tit")) {
+      headerHtml = raw;
+      return;
+    }
+    const ciMatch = raw.match(/(?:copy_row|delete_row|contract_row|update_info|update_row|estimate_row|restore_row)\('?([0-9]+)'?/);
+    rows.push({
+      cIndex: ciMatch ? Number(ciMatch[1]) : null,
+      html: normalizeEstimateRowHtml(raw)
+    });
+  });
+  return { headerHtml, rows };
+}
+
+function parseMaterialsRows(html) {
+  const $ = cheerio.load(html);
+  const rows = [];
+  let headerHtml = "";
+  $(".sett_table.basic_table .item_box").each((_, el) => {
+    const cls = ($(el).attr("class") || "").trim();
+    const raw = $.html(el);
+    if (cls.includes("item_tit")) {
+      headerHtml = raw;
+      return;
+    }
+    rows.push({
+      mIndex: Number($(el).attr("data-mi") || 0),
+      html: raw
+    });
+  });
+  return { headerHtml, rows };
+}
+
+function parseTableRows(html, rowSelector = ".sett_table.basic_table .item_box", dataAttr = "") {
+  const $ = cheerio.load(html);
+  let headerHtml = "";
+  const rows = [];
+  $(rowSelector).each((_, el) => {
+    const cls = ($(el).attr("class") || "").trim();
+    const raw = $.html(el);
+    if (cls.includes("item_tit")) {
+      headerHtml = raw;
+      return;
+    }
+    rows.push({
+      key: dataAttr ? String($(el).attr(dataAttr) || "") : "",
+      html: raw
+    });
+  });
+  return { headerHtml, rows };
+}
+
+function isLoginRequiredPage(html) {
+  return html.includes("로그인정보가 없습니다") || (html.includes('id="U_ID"') && html.includes("function login()"));
+}
+
+function parseAxiosError(err) {
+  if (err?.code === "ECONNABORTED") return { status: 504, reason: "원본 서버 응답시간이 초과되었습니다." };
+  if (err?.response) {
+    const status = err.response.status || 500;
+    if (status === 401 || status === 403) {
+      return { status: 401, reason: "세션이 만료되었습니다. 다시 로그인해주세요." };
+    }
+    if (status >= 500) {
+      return { status: 502, reason: "원본 서버 오류로 요청에 실패했습니다." };
+    }
+    return { status, reason: "원본 서버 요청이 거부되었습니다." };
+  }
+  return { status: 500, reason: String(err?.message || err || "요청 실패") };
+}
+
+async function ensureLogin(req) {
+  const home = await client.get("/page/home.php", {
+    headers: authHeaders(req),
+    validateStatus: () => true
+  });
+  const text = String(home.data || "");
+  return !isLoginRequiredPage(text);
+}
+
+app.use((req, res, next) => {
+  const cookies = parseCookies(req);
+  let sid = cookies[CLIENT_COOKIE_NAME];
+  if (!sid || !/^[0-9a-f]{36}$/i.test(sid)) {
+    sid = makeClientSid();
+  }
+  req.clientSid = sid;
+  res.cookie(CLIENT_COOKIE_NAME, sid, {
+    httpOnly: true,
+    sameSite: "lax",
+    maxAge: SESSION_TTL_MS
+  });
+  next();
+});
+
+app.get("/api/health", async (req, res) => {
+  try {
+    const loggedIn = await ensureLogin(req);
+    const session = getClientSession(req);
+    res.json({ ok: true, loggedIn, hasSession: Boolean(session?.phpSess), userId: session?.userId || "" });
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/login", async (req, res) => {
+  try {
+    const { id, password } = req.body;
+    const response = await client.post(
+      "/function/member_func.php?divide=login",
+      new URLSearchParams({ U_ID: id || "", U_PASSWORD: password || "" }).toString(),
+      {
+        headers: {
+          ...authHeaders(req),
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        validateStatus: () => true
+      }
+    );
+
+    const setCookies = response.headers["set-cookie"] || [];
+    const phpSess = setCookies.find((v) => String(v).startsWith("PHPSESSID="));
+    if (phpSess) {
+      setClientSession(req, { phpSess: String(phpSess).split(";")[0], userId: String(id || "") });
+    }
+
+    const data = response.data || {};
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ check: false, reason: mapped.reason });
+  }
+});
+
+app.get("/api/estimate2", async (req, res) => {
+  try {
+    const params = new URLSearchParams();
+    ["sd", "ed", "keyword", "listup", "page", "cstep"].forEach((k) => {
+      if (req.query[k] !== undefined && req.query[k] !== null) {
+        params.set(k, String(req.query[k]));
+      }
+    });
+
+    const response = await client.get(`/page/contract/estimate2.php?${params.toString()}`, {
+      headers: authHeaders(req),
+      validateStatus: () => true
+    });
+    const html = String(response.data || "");
+
+    if (isLoginRequiredPage(html)) {
+      return res.status(401).json({ ok: false, reason: "로그인이 필요합니다." });
+    }
+
+    const queryString = parseQueryString(html);
+    const rows = parseEstimateRows(html);
+    const totalItems = parseTotalItems(html);
+
+    return res.json({ ok: true, queryString, totalItems, rows });
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    return res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.get("/api/contract/list", async (req, res) => {
+  try {
+    const pageType = String(req.query.pageType || "estimate2");
+    const pageMap = {
+      estimate2: "/page/contract/estimate2.php",
+      sample: "/page/contract/sample.php",
+      manage: "/page/contract/manage.php",
+      complete: "/page/contract/complete.php",
+      trash: "/page/contract/trash.php"
+    };
+    const targetPath = pageMap[pageType] || pageMap.estimate2;
+
+    const params = new URLSearchParams();
+    ["sd", "ed", "keyword", "listup", "page", "cstep"].forEach((k) => {
+      if (req.query[k] !== undefined && req.query[k] !== null) {
+        params.set(k, String(req.query[k]));
+      }
+    });
+
+    const response = await client.get(`${targetPath}?${params.toString()}`, {
+      headers: authHeaders(req),
+      validateStatus: () => true
+    });
+    const html = String(response.data || "");
+
+    if (isLoginRequiredPage(html)) {
+      return res.status(401).json({ ok: false, reason: "로그인이 필요합니다." });
+    }
+
+    const queryString = parseQueryString(html);
+    const totalItems = parseTotalItems(html);
+    const { headerHtml, rows } = parseContractRows(html);
+    return res.json({ ok: true, queryString, totalItems, headerHtml, rows, pageType });
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    return res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.get("/api/materials", async (req, res) => {
+  try {
+    const params = new URLSearchParams();
+    ["keyword", "listup", "page", "mip"].forEach((k) => {
+      if (req.query[k] !== undefined && req.query[k] !== null) {
+        params.set(k, String(req.query[k]));
+      }
+    });
+
+    const response = await client.get(`/page/construct/materials.php?${params.toString()}`, {
+      headers: authHeaders(req),
+      validateStatus: () => true
+    });
+    const html = String(response.data || "");
+
+    if (isLoginRequiredPage(html)) {
+      return res.status(401).json({ ok: false, reason: "로그인이 필요합니다." });
+    }
+
+    const queryString = parseQueryString(html);
+    const totalItems = parseTotalItems(html);
+    const { headerHtml, rows } = parseMaterialsRows(html);
+
+    return res.json({ ok: true, queryString, totalItems, headerHtml, rows });
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    return res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.get("/api/calculate", async (req, res) => {
+  try {
+    const params = new URLSearchParams();
+    ["keyword", "listup", "page"].forEach((k) => {
+      if (req.query[k] !== undefined && req.query[k] !== null) {
+        params.set(k, String(req.query[k]));
+      }
+    });
+    const response = await client.get(`/page/calculate/list2.php?${params.toString()}`, {
+      headers: authHeaders(req),
+      validateStatus: () => true
+    });
+    const html = String(response.data || "");
+    if (isLoginRequiredPage(html)) {
+      return res.status(401).json({ ok: false, reason: "로그인이 필요합니다." });
+    }
+    const queryString = parseQueryString(html);
+    const totalItems = parseTotalItems(html);
+    const { headerHtml, rows } = parseTableRows(html, ".sett_table.basic_table .item_box");
+    return res.json({ ok: true, queryString, totalItems, headerHtml, rows });
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    return res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.get("/api/vendor", async (req, res) => {
+  try {
+    const params = new URLSearchParams();
+    ["keyword", "listup", "page"].forEach((k) => {
+      if (req.query[k] !== undefined && req.query[k] !== null) {
+        params.set(k, String(req.query[k]));
+      }
+    });
+    const response = await client.get(`/page/vendor/list.php?${params.toString()}`, {
+      headers: authHeaders(req),
+      validateStatus: () => true
+    });
+    const html = String(response.data || "");
+    if (isLoginRequiredPage(html)) {
+      return res.status(401).json({ ok: false, reason: "로그인이 필요합니다." });
+    }
+    const queryString = parseQueryString(html);
+    const totalItems = parseTotalItems(html);
+    const { headerHtml, rows } = parseTableRows(html, ".sett_table.basic_table .item_box", "data-vi");
+    return res.json({ ok: true, queryString, totalItems, headerHtml, rows });
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    return res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/vendor/groups", async (req, res) => {
+  try {
+    const data = await postVendorGroupAction(req, "get_group", {});
+    return res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    return res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/schedule/events", async (req, res) => {
+  try {
+    const d = String(req.body.d || req.query.d || "");
+    const response = await client.post(
+      "/function/contract_vendor_func.php?divide=get_event_all",
+      new URLSearchParams({ d }).toString(),
+      {
+        headers: {
+          ...authHeaders(req),
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        validateStatus: () => true
+      }
+    );
+    if (response.status >= 400) {
+      const err = new Error(`Request failed: ${response.status}`);
+      err.response = response;
+      throw err;
+    }
+    return res.json(response.data || {});
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    return res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.get("/api/mypage/summary", async (req, res) => {
+  try {
+    const response = await client.get("/page/mypage/myinfo.php", {
+      headers: authHeaders(req),
+      validateStatus: () => true
+    });
+    const html = String(response.data || "");
+    if (isLoginRequiredPage(html)) {
+      return res.status(401).json({ ok: false, reason: "로그인이 필요합니다." });
+    }
+    const $ = cheerio.load(html);
+    const summary = {
+      id: String($("#U_ID").val() || ""),
+      name: String($("#U_NAME").val() || ""),
+      phone: String($("#U_PHONE").val() || ""),
+      email: String($("#U_EMAIL").val() || ""),
+      company: String($("#U_COMPANY").val() || "")
+    };
+    return res.json({ ok: true, summary });
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    return res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+async function postContractAction(req, divide, body) {
+  const response = await client.post(
+    `/function/contract_func.php?divide=${divide}`,
+    new URLSearchParams(body).toString(),
+    {
+      headers: {
+        ...authHeaders(req),
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      validateStatus: () => true
+    }
+  );
+  if (response.status >= 400) {
+    const err = new Error(`Request failed: ${response.status}`);
+    err.response = response;
+    throw err;
+  }
+  return response.data;
+}
+
+async function postMaterialsAction(req, divide, body) {
+  const response = await client.post(
+    `/function/materials_func.php?divide=${divide}`,
+    new URLSearchParams(body).toString(),
+    {
+      headers: {
+        ...authHeaders(req),
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      validateStatus: () => true
+    }
+  );
+  if (response.status >= 400) {
+    const err = new Error(`Request failed: ${response.status}`);
+    err.response = response;
+    throw err;
+  }
+  return response.data;
+}
+
+async function postVendorAction(req, divide, body) {
+  const response = await client.post(
+    `/function/vendor_func.php?divide=${divide}`,
+    new URLSearchParams(body).toString(),
+    {
+      headers: {
+        ...authHeaders(req),
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      validateStatus: () => true
+    }
+  );
+  if (response.status >= 400) {
+    const err = new Error(`Request failed: ${response.status}`);
+    err.response = response;
+    throw err;
+  }
+  return response.data;
+}
+
+async function postVendorGroupAction(req, divide, body) {
+  const response = await client.post(
+    `/function/vendor_group_func.php?divide=${divide}`,
+    new URLSearchParams(body).toString(),
+    {
+      headers: {
+        ...authHeaders(req),
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      validateStatus: () => true
+    }
+  );
+  if (response.status >= 400) {
+    const err = new Error(`Request failed: ${response.status}`);
+    err.response = response;
+    throw err;
+  }
+  return response.data;
+}
+
+app.post("/api/estimate/insert", async (req, res) => {
+  try {
+    const data = await postContractAction(req, "insert_row", {});
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/estimate/copy", async (req, res) => {
+  try {
+    const cIndex = String(req.body.cIndex || "");
+    const data = await postContractAction(req, "copy_row", {
+      C_INDEX: cIndex,
+      option: JSON.stringify({ newEstimate: false })
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/estimate/delete", async (req, res) => {
+  try {
+    const data = await postContractAction(req, "delete_row", {
+      C_INDEX: String(req.body.cIndex || "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/estimate/contract", async (req, res) => {
+  try {
+    const data = await postContractAction(req, "contract_row", {
+      C_INDEX: String(req.body.cIndex || ""),
+      includeAmount: String(req.body.includeAmount || "N")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/estimate/update", async (req, res) => {
+  try {
+    const data = await postContractAction(req, "update_row", {
+      C_INDEX: String(req.body.cIndex || ""),
+      TARGET: String(req.body.target || ""),
+      VALUE: String(req.body.value || "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/contract/estimate", async (req, res) => {
+  try {
+    const data = await postContractAction(req, "estimate_row", {
+      C_INDEX: String(req.body.cIndex || "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/contract/restore", async (req, res) => {
+  try {
+    const data = await postContractAction(req, "restore_row", {
+      C_INDEX: String(req.body.cIndex || "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/materials/insert", async (req, res) => {
+  try {
+    const data = await postMaterialsAction(req, "insert_row", {
+      M_IS_PUBLIC: String(req.body.mip || "Y")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/materials/update", async (req, res) => {
+  try {
+    const data = await postMaterialsAction(req, "update_row", {
+      M_INDEX: String(req.body.mIndex || ""),
+      TARGET: String(req.body.target || ""),
+      VALUE: String(req.body.value ?? "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/materials/use-check", async (req, res) => {
+  try {
+    const data = await postMaterialsAction(req, "use_check", {
+      M_INDEX: String(req.body.mIndex || "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/materials/delete", async (req, res) => {
+  try {
+    const data = await postMaterialsAction(req, "delete_row", {
+      M_INDEX: String(req.body.mIndex || "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/vendor/insert", async (req, res) => {
+  try {
+    const data = await postVendorAction(req, "insert_row", {});
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/vendor/update", async (req, res) => {
+  try {
+    const data = await postVendorAction(req, "update_row", {
+      V_INDEX: String(req.body.vIndex || ""),
+      TARGET: String(req.body.target || ""),
+      VALUE: String(req.body.value ?? "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/vendor/delete", async (req, res) => {
+  try {
+    const data = await postVendorAction(req, "delete_row", {
+      V_INDEX: String(req.body.vIndex || "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/vendor/search-subcontractor", async (req, res) => {
+  try {
+    const data = await postVendorAction(req, "search_subcontractor", {
+      S_PHONE: String(req.body.phone || "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/vendor/add-subcontractor", async (req, res) => {
+  try {
+    const data = await postVendorAction(req, "add_subcontractor", {
+      SUBCONTRACTOR_INDEX: String(req.body.sIndex || "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/vendor-group/add", async (req, res) => {
+  try {
+    const data = await postVendorGroupAction(req, "add_group", {});
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/vendor-group/remove", async (req, res) => {
+  try {
+    const data = await postVendorGroupAction(req, "remove_group", {
+      gi: String(req.body.gi || "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/vendor-group/update", async (req, res) => {
+  try {
+    const data = await postVendorGroupAction(req, "update_group", {
+      gi: String(req.body.gi || ""),
+      target: String(req.body.target || ""),
+      value: String(req.body.value ?? "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/vendor-group/add-vendor", async (req, res) => {
+  try {
+    const data = await postVendorGroupAction(req, "add_vendor", {
+      gi: String(req.body.gi || ""),
+      vi: String(req.body.vi || "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.post("/api/vendor-group/delete-vendor", async (req, res) => {
+  try {
+    const data = await postVendorGroupAction(req, "delete_vendor", {
+      gi: String(req.body.gi || ""),
+      vi: String(req.body.vi || "")
+    });
+    res.json(data);
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+function toLocalSubpageLink(href) {
+  return `/subpage.html?target=${encodeURIComponent(href)}`;
+}
+
+function sanitizeSubpageHtml(html) {
+  const $ = cheerio.load(html);
+  $("script").remove();
+
+  $('a[href^="/page/"]').each((_, el) => {
+    const href = $(el).attr("href");
+    if (href) {
+      $(el).attr("href", toLocalSubpageLink(href));
+    }
+  });
+
+  $("img[src], link[href]").each((_, el) => {
+    const tag = el.tagName?.toLowerCase();
+    const attr = tag === "link" ? "href" : "src";
+    const val = $(el).attr(attr);
+    if (!val) return;
+    if (val.startsWith("//")) {
+      $(el).attr(attr, `https:${val}`);
+      return;
+    }
+    if (val.startsWith("/")) {
+      $(el).attr(attr, `${BASE_URL}${val}`);
+    }
+  });
+
+  const title = $("title").first().text().trim();
+  const content = $("#container").length ? $("#container").first().html() : $("body").html();
+  const styleHrefs = $("link[rel='stylesheet']")
+    .map((_, el) => $(el).attr("href"))
+    .get();
+
+  return {
+    title: title || "서브페이지",
+    styleHrefs: styleHrefs
+      .filter(Boolean)
+      .map((href) => (href.startsWith("/") ? `${BASE_URL}${href}` : href))
+      .filter((v) => /^https?:\/\//.test(v)),
+    content: content || "<div>콘텐츠를 불러오지 못했습니다.</div>"
+  };
+}
+
+app.get("/api/subpage", async (req, res) => {
+  try {
+    const target = String(req.query.target || "");
+    if (!target.startsWith("/page/")) {
+      return res.status(400).json({ ok: false, reason: "잘못된 서브페이지 경로입니다." });
+    }
+
+    const response = await client.get(target, {
+      headers: authHeaders(req),
+      validateStatus: () => true
+    });
+
+    const html = String(response.data || "");
+    if (isLoginRequiredPage(html)) {
+      return res.status(401).json({ ok: false, reason: "세션이 만료되었습니다. 다시 로그인해주세요." });
+    }
+    if (response.status >= 400) {
+      return res.status(502).json({ ok: false, reason: "서브페이지를 불러오지 못했습니다." });
+    }
+
+    const payload = sanitizeSubpageHtml(html);
+    return res.json({ ok: true, ...payload, target });
+  } catch (err) {
+    const mapped = parseAxiosError(err);
+    return res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.listen(port, () => {
+  console.log(`Clone server running at http://127.0.0.1:${port}`);
+});

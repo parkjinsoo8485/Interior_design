@@ -1,0 +1,58 @@
+.subpage-body {
+  min-height: 100vh;
+  background: #f3f3f5;
+}
+
+.subpage-header {
+  height: 56px;
+  border-bottom: 1px solid #e8e8e8;
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px;
+}
+
+.left-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.subpage-btn {
+  height: 34px;
+  min-width: 80px;
+  border-radius: 8px;
+  background: #4370f9;
+  color: #fff;
+  font-size: 13px;
+  padding: 0 12px;
+}
+
+.subpage-btn-secondary {
+  background: #8b92a2;
+}
+
+.subpage-title {
+  font-size: 16px;
+  color: #333;
+  font-weight: 600;
+}
+
+.subpage-main {
+  padding: 14px;
+}
+
+.subpage-content {
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 4px 4px 8px 0 rgba(189, 202, 236, 0.16);
+  padding: 12px;
+  overflow-x: auto;
+}
+
+.subpage-error {
+  padding: 18px;
+  color: #b22;
+  font-weight: 600;
+}

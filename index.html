@@ -1,0 +1,153 @@
+﻿<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>바로냄 - 견적관리 클론</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="wrap">
+    <aside id="sideMenu">
+      <div>
+        <nav class="gnb">
+          <ul>
+            <li class="on open contract">
+              <a href="#">
+                <span class="icon">📄</span>
+                <span class="menu-text">견적 & 계약관리</span>
+                <button type="button" class="btn-arrow">⌃</button>
+              </a>
+              <ul class="sub-menu">
+                <li class="on"><a href="/"><em>new</em> 견적관리</a></li>
+                <li><a href="/contract.html?pageType=sample">견적서샘플</a></li>
+                <li><a href="/contract.html?pageType=manage">계약관리</a></li>
+                <li><a href="/contract.html?pageType=complete">완공현장</a></li>
+                <li><a href="/contract.html?pageType=trash">휴지통</a></li>
+              </ul>
+            </li>
+            <li class="open construct">
+              <a href="#"><span class="icon">🛠</span><span class="menu-text">자재 & 시공관리</span><button type="button" class="btn-arrow">⌃</button></a>
+              <ul class="sub-menu">
+                <li><a href="/subpage.html?target=%2Fpage%2Fconstruct%2Fprocess.php">항목관리</a></li>
+                <li><a href="/materials.html?mip=N">자재관리</a></li>
+                <li><a href="/materials.html?mip=Y">통합자재</a></li>
+              </ul>
+            </li>
+            <li class="schedule">
+              <a href="#"><span class="icon">◌</span><span class="menu-text">공정일정</span><button type="button" class="btn-arrow">⌄</button></a>
+              <ul class="sub-menu">
+                <li><a href="/schedule.html">일정모아보기</a></li>
+              </ul>
+            </li>
+            <li class="calculate">
+              <a href="#"><span class="icon">₩</span><span class="menu-text">정산관리</span><button type="button" class="btn-arrow">⌄</button></a>
+              <ul class="sub-menu">
+                <li><a href="/calculate.html"><em>new</em> 정산관리</a></li>
+              </ul>
+            </li>
+            <li class="vendor">
+              <a href="#"><span class="icon">🪪</span><span class="menu-text">협력업체관리</span><button type="button" class="btn-arrow">⌄</button></a>
+              <ul class="sub-menu">
+                <li><a href="/vendor.html">협력업체관리</a></li>
+              </ul>
+            </li>
+            <li class="mypage">
+              <a href="#"><span class="icon">👤</span><span class="menu-text">마이페이지</span><button type="button" class="btn-arrow">⌄</button></a>
+              <ul class="sub-menu">
+                <li><a href="/mypage.html">계정관리</a></li>
+                <li><a href="/subpage.html?target=%2Fpage%2Fmypage%2Fbasic.php">기본값관리</a></li>
+                <li><a href="/subpage.html?target=%2Fpage%2Fmypage%2Fat.php">알림톡발송내역</a></li>
+                <li><a href="/subpage.html?target=%2Fpage%2Fmypage%2Fpoint.php">포인트&결제내역</a></li>
+                <li><a href="/subpage.html?target=%2Fpage%2Fmypage%2Fsub_id.php">사용자관리</a></li>
+              </ul>
+            </li>
+          </ul>
+        </nav>
+      </div>
+
+      <div class="btn-side-menu-box">
+        <div id="logo">
+          <a href="#">바로냄</a>
+        </div>
+        <div id="side-link">
+          <a href="https://helpu.kr/balonaem" target="_blank" rel="noreferrer">원격지원</a>
+          <span>|</span>
+          <a href="https://www.youtube.com/@balonaem" target="_blank" rel="noreferrer">사용방법</a>
+        </div>
+        <button type="button" class="btn-side-menu" id="toggleMenu">❮</button>
+      </div>
+    </aside>
+
+    <div id="container">
+      <header class="cont-header">
+        <div class="left-group">
+          <p class="tit" id="breadCrumb">견적&계약관리 - 견적관리</p>
+        </div>
+        <div class="right-group">
+          <div class="info-name">
+            <span>박진수</span> 님
+            <span class="plan">[Tester] 이용 중</span>
+            <a href="#" class="point">💬 0 P</a>
+          </div>
+          <div class="btn-list">
+            <a href="#" class="change-plan">요금제 변경</a>
+            <a href="#" class="logout">로그아웃</a>
+          </div>
+        </div>
+      </header>
+
+      <main id="content">
+        <div id="statusMessage" class="status-message" aria-live="polite"></div>
+        <div class="top-row">
+          <section class="cont-box basic-cont-box">
+            <div class="container-inner search-wrap">
+              <input type="text" id="keyword" class="keyword" placeholder="검색어">
+              <button id="searchBtn" class="btn-gray">조회</button>
+              <button id="newBtn" class="btn-primary">신규작성</button>
+            </div>
+          </section>
+
+          <section class="cont-box basic-cont-box ml-3">
+            <div class="container-inner step-wrap" id="stepWrap">
+              <button data-cstep="전체" class="step-btn bg-light">전체</button>
+              <button data-cstep="견적서 작성진행중" class="step-btn bg-light-gray">견적서 작성진행중</button>
+              <button data-cstep="견적서 검토완료" class="step-btn bg-light-gray">견적서 검토완료</button>
+              <button data-cstep="견적서 발송완료" class="step-btn bg-green">견적서 발송완료</button>
+              <button data-cstep="계약 체결 완료" class="step-btn bg-blue">계약 체결 완료</button>
+              <button data-cstep="고객검토 후 보류" class="step-btn bg-pink">고객검토 후 보류</button>
+            </div>
+          </section>
+        </div>
+
+        <section class="cont-box basic-cont-box my-3">
+          <div class="container-inner px-4">
+            <div class="sett-table basic-table">
+              <div class="item-box item-tit bg-light-gray">
+                <div class="item tit">No</div>
+                <div class="item tit">견적명</div>
+                <div class="item tit">작성자</div>
+                <div class="item tit">고객명</div>
+                <div class="item tit">견적일자</div>
+                <div class="item tit">견적금액</div>
+                <div class="item tit">상태변경</div>
+                <div class="item tit">직접공사비</div>
+                <div class="item tit">간접공사비</div>
+                <div class="item tit">견적서</div>
+                <div class="item tit">복사</div>
+                <div class="item tit">삭제</div>
+              </div>
+              <div id="tableBody"></div>
+            </div>
+            <div id="pagination1" class="pagination pb-5"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="app.js?v=20260323-1"></script>
+</body>
+</html>

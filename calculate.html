@@ -1,0 +1,85 @@
+﻿<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>바로냄 - 정산관리 클론</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="modules.css">
+</head>
+<body>
+  <div class="wrap">
+    <aside id="sideMenu">
+      <div>
+        <nav class="gnb">
+          <ul>
+            <li class="open contract">
+              <a href="#"><span class="icon">📄</span><span class="menu-text">견적 & 계약관리</span><button type="button" class="btn-arrow">⌃</button></a>
+              <ul class="sub-menu">
+                <li><a href="/">new 견적관리</a></li>
+                <li><a href="/subpage.html?target=%2Fpage%2Fcontract%2Fsample.php">견적서샘플</a></li>
+                <li><a href="/subpage.html?target=%2Fpage%2Fcontract%2Fmanage.php">계약관리</a></li>
+                <li><a href="/subpage.html?target=%2Fpage%2Fcontract%2Fcomplete.php">완공현장</a></li>
+                <li><a href="/subpage.html?target=%2Fpage%2Fcontract%2Ftrash.php">휴지통</a></li>
+              </ul>
+            </li>
+            <li class="open construct">
+              <a href="#"><span class="icon">🛠</span><span class="menu-text">자재 & 시공관리</span><button type="button" class="btn-arrow">⌃</button></a>
+              <ul class="sub-menu">
+                <li><a href="/subpage.html?target=%2Fpage%2Fconstruct%2Fprocess.php">항목관리</a></li>
+                <li><a href="/materials.html?mip=N">자재관리</a></li>
+                <li><a href="/materials.html?mip=Y">통합자재</a></li>
+              </ul>
+            </li>
+            <li class="schedule open">
+              <a href="#"><span class="icon">◌</span><span class="menu-text">공정일정</span><button type="button" class="btn-arrow">⌄</button></a>
+              <ul class="sub-menu"><li><a href="/schedule.html">일정모아보기</a></li></ul>
+            </li>
+            <li class="on open calculate">
+              <a href="#"><span class="icon">₩</span><span class="menu-text">정산관리</span><button type="button" class="btn-arrow">⌃</button></a>
+              <ul class="sub-menu"><li class="on"><a href="/calculate.html">new 정산관리</a></li></ul>
+            </li>
+            <li class="vendor open">
+              <a href="#"><span class="icon">🪪</span><span class="menu-text">협력업체관리</span><button type="button" class="btn-arrow">⌄</button></a>
+              <ul class="sub-menu"><li><a href="/vendor.html">협력업체관리</a></li></ul>
+            </li>
+            <li class="mypage open">
+              <a href="#"><span class="icon">👤</span><span class="menu-text">마이페이지</span><button type="button" class="btn-arrow">⌄</button></a>
+              <ul class="sub-menu"><li><a href="/mypage.html">마이페이지</a></li></ul>
+            </li>
+          </ul>
+        </nav>
+      </div>
+      <div class="btn-side-menu-box">
+        <div id="logo"><a href="/">바로냄</a></div>
+        <div id="side-link">
+          <a href="https://helpu.kr/balonaem" target="_blank" rel="noreferrer">원격지원</a><span>|</span>
+          <a href="https://www.youtube.com/@balonaem" target="_blank" rel="noreferrer">사용방법</a>
+        </div>
+        <button type="button" class="btn-side-menu" id="toggleMenu">❮</button>
+      </div>
+    </aside>
+
+    <div id="container">
+      <header class="cont-header"><p class="tit">정산관리</p></header>
+      <main id="content">
+        <div id="statusMessage" class="status-message" aria-live="polite"></div>
+        <section class="cont-box basic-cont-box my-3 w-100">
+          <div class="container-inner search-wrap">
+            <input type="text" id="keyword" class="keyword" placeholder="검색어">
+            <button id="searchBtn" class="btn-gray">조회</button>
+          </div>
+        </section>
+        <section class="cont-box basic-cont-box my-3 w-100">
+          <div class="container-inner px-4">
+            <div class="sett-table basic-table"><div id="tableHeader"></div><div id="tableBody"></div></div>
+            <div id="pagination1" class="pagination pb-5"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script src="calculate.js?v=20260323-1"></script>
+</body>
+</html>
