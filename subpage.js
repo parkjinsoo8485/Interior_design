@@ -42,7 +42,7 @@
     }
 
     if (!res.ok) {
-      const err = new Error(data.reason || "¼­ºêÆäÀÌÁö¸¦ ºÒ·¯¿ÀÁö ¸øÇß½À´Ï´Ù.");
+      const err = new Error(data.reason || "ì„œë¸Œí˜ì´ì§€ë¥¼ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.");
       err.status = res.status;
       throw err;
     }
@@ -55,8 +55,8 @@
       showMessage("", "info");
       const payload = await fetchSubpage();
 
-      document.title = payload.title || "¼­ºêÆäÀÌÁö";
-      titleEl.textContent = payload.title || "¼­ºêÆäÀÌÁö";
+      document.title = payload.title || "ì„œë¸Œí˜ì´ì§€";
+      titleEl.textContent = payload.title || "ì„œë¸Œí˜ì´ì§€";
       contentEl.innerHTML = payload.content || "";
       patchLocalSubLinks(contentEl);
 
@@ -69,8 +69,8 @@
         document.head.appendChild(link);
       });
     } catch (err) {
-      showMessage(err.message || "¼­ºêÆäÀÌÁö ·Îµù ½ÇÆĞ", "error");
-      contentEl.innerHTML = '<div class="subpage-error">ÆäÀÌÁö¸¦ ºÒ·¯¿ÀÁö ¸øÇß½À´Ï´Ù.</div>';
+      showMessage(err.message || "ì„œë¸Œí˜ì´ì§€ ë¡œë”© ì‹¤íŒ¨", "error");
+      contentEl.innerHTML = '<div class="subpage-error">í˜ì´ì§€ë¥¼ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.</div>';
     }
   }
 

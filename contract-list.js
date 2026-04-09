@@ -1,4 +1,10 @@
-﻿(function () {
+(function () {
+  const common = window.AppCommon || {};
+  const installSidebarCommon = common.installSidebar;
+  const showMessageCommon = common.showMessage;
+  const commonApi = common.api;
+  const ensureLoginCommon = common.ensureLogin;
+
   const map = {
     sample: { title: '견적&계약관리 - 샘플관리', menu: 'contract-sample', allowNew: true },
     manage: { title: '견적&계약관리 - 계약관리', menu: 'contract-manage', allowNew: true },
@@ -38,44 +44,11 @@
   document.querySelector(`.${pageMeta.menu}`)?.classList.add('on');
 
   function installSidebar() {
-    document.querySelectorAll('.gnb > ul > li > a .btn-arrow').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const li = btn.closest('li');
-        if (!li) return;
-        li.classList.toggle('open');
-        btn.textContent = li.classList.contains('open') ? '⌃' : '⌄';
-      });
-    });
-    document.querySelectorAll('.gnb > ul > li > a[href="#"]').forEach((a) => {
-      a.addEventListener('click', (e) => {
-        e.preventDefault();
-        const li = a.closest('li');
-        if (!li) return;
-        li.classList.toggle('open');
-        const arrow = li.querySelector('.btn-arrow');
-        if (arrow) arrow.textContent = li.classList.contains('open') ? '⌃' : '⌄';
-      });
-    });
-    toggleMenu.addEventListener('click', () => {
-      sideMenu.classList.toggle('on');
-      container.classList.toggle('on');
-      toggleMenu.textContent = sideMenu.classList.contains('on') ? '>' : '<';
-      sessionStorage.setItem('sideMenuIsFolded', String(sideMenu.classList.contains('on')));
-    });
-    if (JSON.parse(sessionStorage.getItem('sideMenuIsFolded') || 'false') === true) {
-      sideMenu.classList.add('on');
-      container.classList.add('on');
-      toggleMenu.textContent = '>';
-    }
+    installSidebarCommon?.(toggleMenu, sideMenu, container);
   }
 
   function showMessage(text, level = 'error') {
-    messageBox.textContent = text || '';
-    messageBox.classList.remove('show', 'ok', 'error', 'info');
-    if (!text) return;
-    messageBox.classList.add('show', level);
+    showMessageCommon?.(messageBox, text, level);
   }
 
   function syncFromSearch() {
@@ -96,24 +69,11 @@
   }
 
   async function api(url, options = {}) {
-    const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...options });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const err = new Error(data.reason || data.error || '요청 실패');
-      err.status = res.status;
-      throw err;
-    }
-    return data;
+    return commonApi(url, options);
   }
 
   async function ensureLogin(forcePrompt = false) {
-    const health = await api('/api/health');
-    if (!forcePrompt && health.loggedIn) return;
-    const id = prompt('바로냄 아이디를 입력하세요', health.userId || '') || '';
-    const password = prompt('바로냄 비밀번호를 입력하세요', '') || '';
-    if (!id || !password) throw new Error('로그인 정보가 필요합니다.');
-    const result = await api('/api/login', { method: 'POST', body: JSON.stringify({ id, password }) });
-    if (!result.check) throw new Error(result.reason || '로그인 실패');
+    await ensureLoginCommon({ forcePrompt });
   }
 
   function patchRows() {
@@ -191,6 +151,10 @@
       await fn();
       await refresh();
     } catch (err) {
+      if (err.status === 401) {
+        await ensureLogin(true);
+        return mutate(fn);
+      }
       showMessage(err.message || '작업 실패', 'error');
       alert(err.message || '작업 실패');
     }
@@ -232,7 +196,13 @@
 
   document.getElementById('newBtn').addEventListener('click', async () => {
     if (!pageMeta.allowNew) return;
-    await mutate(() => api('/api/estimate/insert', { method: 'POST', body: '{}' }));
+    await mutate(async () => {
+      const data = await api('/api/estimate/insert', { method: 'POST', body: '{}' });
+      const ci = data?.info?.C_INDEX;
+      if (ci) {
+        window.open(`/subpage.html?target=${encodeURIComponent(`/page/contract/detail.php?ci=${ci}`)}`, '_blank');
+      }
+    });
   });
 
   tableBody.addEventListener('change', (e) => {
@@ -247,7 +217,14 @@
     mutate(() => api('/api/estimate/update', { method: 'POST', body: JSON.stringify({ cIndex, target, value }) }));
   });
 
-  window.copy_row = async (cIndex) => mutate(() => api('/api/estimate/copy', { method: 'POST', body: JSON.stringify({ cIndex }) }));
+  window.copy_row = async (cIndex) =>
+    mutate(async () => {
+      const data = await api('/api/estimate/copy', { method: 'POST', body: JSON.stringify({ cIndex }) });
+      const ci = data?.info?.C_INDEX;
+      if (ci) {
+        window.open(`/subpage.html?target=${encodeURIComponent(`/page/contract/detail.php?ci=${ci}`)}`, '_blank');
+      }
+    });
   window.delete_row = async (cIndex) => {
     if (!confirm('삭제하시겠습니까?')) return;
     await mutate(() => api('/api/estimate/delete', { method: 'POST', body: JSON.stringify({ cIndex }) }));

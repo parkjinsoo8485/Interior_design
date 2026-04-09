@@ -129,3 +129,21 @@
   border-color: #4370f9;
   color: #2f5fe7;
 }
+
+.change-order-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.change-order-form-grid {
+  display: grid;
+  grid-template-columns: 2fr 1.5fr 2fr 1fr 1fr auto;
+  gap: 8px;
+}
+
+@media (max-width: 1200px) {
+  .change-order-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

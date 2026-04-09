@@ -1,4 +1,10 @@
-﻿(function () {
+(function () {
+  const common = window.AppCommon || {};
+  const installSidebarCommon = common.installSidebar;
+  const showMessageCommon = common.showMessage;
+  const commonApi = common.api;
+  const ensureLoginCommon = common.ensureLogin;
+
   const defaults = {
     keyword: "",
     listup: "10",
@@ -25,27 +31,7 @@
 
   let isBooted = false;
 
-  document.querySelectorAll(".gnb > ul > li > a .btn-arrow").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const li = btn.closest("li");
-      if (!li) return;
-      li.classList.toggle("open");
-      btn.textContent = li.classList.contains("open") ? "⌃" : "⌄";
-    });
-  });
-
-  document.querySelectorAll('.gnb > ul > li > a[href="#"]').forEach((anchor) => {
-    anchor.addEventListener("click", (e) => {
-      e.preventDefault();
-      const li = anchor.closest("li");
-      if (!li) return;
-      li.classList.toggle("open");
-      const arrow = li.querySelector(".btn-arrow");
-      if (arrow) arrow.textContent = li.classList.contains("open") ? "⌃" : "⌄";
-    });
-  });
+  installSidebarCommon?.(toggleMenu, sideMenu, container);
 
   function readStateFromSearch(search) {
     const params = new URLSearchParams(search);
@@ -83,11 +69,7 @@
   }
 
   function showMessage(text, level = "error") {
-    if (!messageBox) return;
-    messageBox.textContent = text || "";
-    messageBox.classList.remove("show", "ok", "error", "info");
-    if (!text) return;
-    messageBox.classList.add("show", level);
+    showMessageCommon?.(messageBox, text, level);
   }
 
   function toSubpageUrl(path) {
@@ -103,6 +85,13 @@
       const href = a.getAttribute("href");
       if (!href) return;
       a.href = toSubpageUrl(href);
+    });
+
+    root.querySelectorAll("[onclick]").forEach((el) => {
+      const raw = el.getAttribute("onclick") || "";
+      const match = raw.match(/window\.open\('([^']+)'/);
+      if (!match || !match[1].startsWith("/page/")) return;
+      el.setAttribute("onclick", raw.replace(match[1], toSubpageUrl(match[1])));
     });
   }
 
@@ -134,44 +123,14 @@
   }
 
   async function api(url, options = {}) {
-    const res = await fetch(url, {
-      headers: { "Content-Type": "application/json" },
-      ...options
-    });
-
-    let data = {};
-    try {
-      data = await res.json();
-    } catch (_err) {
-      data = {};
-    }
-
-    if (!res.ok) {
-      const error = new Error(data.reason || data.error || "요청 실패");
-      error.status = res.status;
-      throw error;
-    }
-    return data;
+    return commonApi(url, options);
   }
 
   async function ensureLogin(forcePrompt = false) {
-    const health = await api("/api/health");
-    if (!forcePrompt && health.loggedIn) return true;
-
-    const id = prompt("바로냄 아이디를 입력하세요", health.userId || "") || "";
-    const password = prompt("바로냄 비밀번호를 입력하세요", "") || "";
-    if (!id || !password) throw new Error("로그인 정보가 필요합니다.");
-
-    const result = await api("/api/login", {
-      method: "POST",
-      body: JSON.stringify({ id, password })
-    });
-
-    if (!result.check) {
-      throw new Error(result.reason || "로그인 실패");
+    const health = await ensureLoginCommon({ forcePrompt });
+    if (health?.userId) {
+      showMessage(`${health.userId} 계정으로 로그인 완료`, "ok");
     }
-
-    showMessage(`${id} 계정으로 로그인 완료`, "ok");
     return true;
   }
 
@@ -324,22 +283,19 @@
     );
   });
 
-  toggleMenu.addEventListener("click", () => {
-    sideMenu.classList.toggle("on");
-    container.classList.toggle("on");
-    toggleMenu.textContent = sideMenu.classList.contains("on") ? ">" : "<";
-    sessionStorage.setItem("sideMenuIsFolded", String(sideMenu.classList.contains("on")));
-  });
-
-  if (JSON.parse(sessionStorage.getItem("sideMenuIsFolded") || "false") === true) {
-    sideMenu.classList.add("on");
-    container.classList.add("on");
-    toggleMenu.textContent = ">";
-  }
-
   window.popup_material_image = function popup_material_image(mIndex) {
     window.open(toSubpageUrl(`/page/popup/construct/material_image.php?mi=${mIndex}`), "_blank");
   };
+
+  window.update_info = async function update_info(mIndex, target, value) {
+    await mutateAndRefresh(() =>
+      api("/api/materials/update", {
+        method: "POST",
+        body: JSON.stringify({ mIndex, target, value })
+      })
+    );
+  };
+  window.update_row = window.update_info;
 
   window.delete_row = async function delete_row(mIndex) {
     const ok = confirm("자재를 삭제하면 모든 항목에서 해당 자재가 삭제됩니다!\n삭제하시겠습니까?\n(이미 제작된 견적서와는 무관함)");

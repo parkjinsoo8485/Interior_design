@@ -1,4 +1,10 @@
-﻿(function () {
+(function () {
+  const common = window.AppCommon || {};
+  const installSidebarCommon = common.installSidebar;
+  const showMessageCommon = common.showMessage;
+  const commonApi = common.api;
+  const ensureLoginCommon = common.ensureLogin;
+
   const defaults = { keyword: "", listup: "20", page: "1" };
   const state = { ...defaults, totalItems: 0, headerHtml: "", rows: [], groups: [], activeGi: "" };
 
@@ -15,44 +21,11 @@
   let isBooted = false;
 
   function installSidebar() {
-    document.querySelectorAll('.gnb > ul > li > a .btn-arrow').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const li = btn.closest('li');
-        if (!li) return;
-        li.classList.toggle('open');
-        btn.textContent = li.classList.contains('open') ? '⌃' : '⌄';
-      });
-    });
-    document.querySelectorAll('.gnb > ul > li > a[href="#"]').forEach((a) => {
-      a.addEventListener('click', (e) => {
-        e.preventDefault();
-        const li = a.closest('li');
-        if (!li) return;
-        li.classList.toggle('open');
-        const arrow = li.querySelector('.btn-arrow');
-        if (arrow) arrow.textContent = li.classList.contains('open') ? '⌃' : '⌄';
-      });
-    });
-    toggleMenu.addEventListener('click', () => {
-      sideMenu.classList.toggle('on');
-      container.classList.toggle('on');
-      toggleMenu.textContent = sideMenu.classList.contains('on') ? '>' : '<';
-      sessionStorage.setItem('sideMenuIsFolded', String(sideMenu.classList.contains('on')));
-    });
-    if (JSON.parse(sessionStorage.getItem('sideMenuIsFolded') || 'false') === true) {
-      sideMenu.classList.add('on');
-      container.classList.add('on');
-      toggleMenu.textContent = '>';
-    }
+    installSidebarCommon?.(toggleMenu, sideMenu, container);
   }
 
   function showMessage(text, level = 'error') {
-    messageBox.textContent = text || '';
-    messageBox.classList.remove('show', 'ok', 'error', 'info');
-    if (!text) return;
-    messageBox.classList.add('show', level);
+    showMessageCommon?.(messageBox, text, level);
   }
 
   function syncFromSearch() {
@@ -73,24 +46,11 @@
   }
 
   async function api(url, options = {}) {
-    const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...options });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const err = new Error(data.reason || data.error || '요청 실패');
-      err.status = res.status;
-      throw err;
-    }
-    return data;
+    return commonApi(url, options);
   }
 
   async function ensureLogin(forcePrompt = false) {
-    const health = await api('/api/health');
-    if (!forcePrompt && health.loggedIn) return;
-    const id = prompt('바로냄 아이디를 입력하세요', health.userId || '') || '';
-    const password = prompt('바로냄 비밀번호를 입력하세요', '') || '';
-    if (!id || !password) throw new Error('로그인 정보가 필요합니다.');
-    const result = await api('/api/login', { method: 'POST', body: JSON.stringify({ id, password }) });
-    if (!result.check) throw new Error(result.reason || '로그인 실패');
+    await ensureLoginCommon({ forcePrompt });
   }
 
   function patchRows() {
@@ -98,6 +58,12 @@
       const href = a.getAttribute('href');
       if (!href) return;
       a.setAttribute('href', `/subpage.html?target=${encodeURIComponent(href)}`);
+    });
+    tableBody.querySelectorAll('[onclick]').forEach((el) => {
+      const raw = el.getAttribute('onclick') || '';
+      const match = raw.match(/window\.open\('([^']+)'/);
+      if (!match || !match[1].startsWith('/page/')) return;
+      el.setAttribute('onclick', raw.replace(match[1], `/subpage.html?target=${encodeURIComponent(match[1])}`));
     });
   }
 
@@ -186,6 +152,10 @@
       await fn();
       await refresh();
     } catch (err) {
+      if (err.status === 401) {
+        await ensureLogin(true);
+        return mutate(fn);
+      }
       showMessage(err.message || '작업 실패', 'error');
       alert(err.message || '작업 실패');
     }
@@ -291,6 +261,25 @@
     if (!vi) return;
     mutate(() => api('/api/vendor-group/add-vendor', { method: 'POST', body: JSON.stringify({ gi: state.activeGi, vi }) }));
   });
+
+  window.update_info = async (vIndex, target, value) =>
+    mutate(() =>
+      api('/api/vendor/update', {
+        method: 'POST',
+        body: JSON.stringify({ vIndex, target, value })
+      })
+    );
+  window.update_row = window.update_info;
+  window.delete_row = async (vIndex) => {
+    if (!confirm('삭제하시겠습니까?')) return;
+    await mutate(() =>
+      api('/api/vendor/delete', {
+        method: 'POST',
+        body: JSON.stringify({ vIndex })
+      })
+    );
+  };
+  window.insert_row = async () => mutate(() => api('/api/vendor/insert', { method: 'POST', body: '{}' }));
 
   pagination.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-page]');

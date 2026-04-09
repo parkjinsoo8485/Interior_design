@@ -27,6 +27,18 @@ const client = axios.create({
 });
 
 const sessionStore = new Map();
+const changeOrderStore = new Map();
+let nextChangeOrderId = 1;
+const changeOrderStatuses = new Set(["requested", "quoted", "approved", "rejected", "applied"]);
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [sid, session] of sessionStore.entries()) {
+    if (now - Number(session?.lastUsedAt || 0) > SESSION_TTL_MS) {
+      sessionStore.delete(sid);
+    }
+  }
+}, 60 * 1000).unref();
 
 function parseCookies(req) {
   const raw = req.headers.cookie || "";
@@ -92,10 +104,18 @@ function parseTotalItems(html) {
 }
 
 function normalizeEstimateRowHtml(rowHtml) {
-  return rowHtml.replace(
-    /onchange="update_info\('(\d+)'\s*,\s*'([^']+)'\s*,\s*\$\('option:selected', this\)\.val\(\)\);"/g,
-    'onchange="update_info(\'$1\', \'$2\', this.value);"'
+  return normalizeInlineValueExpr(
+    rowHtml.replace(
+      /onchange="update_info\('(\d+)'\s*,\s*'([^']+)'\s*,\s*\$\('option:selected', this\)\.val\(\)\);"/g,
+      'onchange="update_info(\'$1\', \'$2\', this.value);"'
+    )
   );
+}
+
+function normalizeInlineValueExpr(rowHtml) {
+  return rowHtml
+    .replace(/\$\('option:selected',\s*this\)\.val\(\)/g, "this.value")
+    .replace(/\$\(this\)\.val\(\)/g, "this.value");
 }
 
 function parseEstimateRows(html) {
@@ -147,7 +167,7 @@ function parseMaterialsRows(html) {
     }
     rows.push({
       mIndex: Number($(el).attr("data-mi") || 0),
-      html: raw
+      html: normalizeInlineValueExpr(raw)
     });
   });
   return { headerHtml, rows };
@@ -166,7 +186,7 @@ function parseTableRows(html, rowSelector = ".sett_table.basic_table .item_box",
     }
     rows.push({
       key: dataAttr ? String($(el).attr(dataAttr) || "") : "",
-      html: raw
+      html: normalizeInlineValueExpr(raw)
     });
   });
   return { headerHtml, rows };
@@ -189,6 +209,15 @@ function parseAxiosError(err) {
     return { status, reason: "원본 서버 요청이 거부되었습니다." };
   }
   return { status: 500, reason: String(err?.message || err || "요청 실패") };
+}
+
+function normalizeText(val) {
+  return String(val || "").trim();
+}
+
+function normalizeNumber(val, fallback = 0) {
+  const num = Number(val);
+  return Number.isFinite(num) ? num : fallback;
 }
 
 async function ensureLogin(req) {
@@ -803,6 +832,117 @@ app.post("/api/vendor-group/delete-vendor", async (req, res) => {
   } catch (err) {
     const mapped = parseAxiosError(err);
     res.status(mapped.status).json({ ok: false, reason: mapped.reason });
+  }
+});
+
+app.get("/api/change-orders", (req, res) => {
+  try {
+    const keyword = normalizeText(req.query.keyword).toLowerCase();
+    const status = normalizeText(req.query.status);
+
+    let rows = [...changeOrderStore.values()].sort((a, b) => b.id - a.id);
+    if (status && status !== "all") {
+      rows = rows.filter((row) => row.status === status);
+    }
+    if (keyword) {
+      rows = rows.filter((row) =>
+        [row.contractTitle, row.reason, row.customerName].some((v) => String(v || "").toLowerCase().includes(keyword))
+      );
+    }
+
+    const summary = rows.reduce(
+      (acc, row) => {
+        if (row.status === "approved" || row.status === "applied") {
+          acc.approvedDeltaCost += Number(row.deltaCost || 0);
+          acc.approvedDeltaDays += Number(row.deltaDays || 0);
+        } else if (row.status === "requested" || row.status === "quoted") {
+          acc.pendingCount += 1;
+        }
+        return acc;
+      },
+      { approvedDeltaCost: 0, approvedDeltaDays: 0, pendingCount: 0 }
+    );
+
+    return res.json({ ok: true, rows, totalItems: rows.length, summary });
+  } catch (err) {
+    return res.status(500).json({ ok: false, reason: String(err?.message || err || "변경주문 조회 실패") });
+  }
+});
+
+app.post("/api/change-orders", (req, res) => {
+  try {
+    const contractTitle = normalizeText(req.body.contractTitle);
+    const customerName = normalizeText(req.body.customerName);
+    const reason = normalizeText(req.body.reason);
+    const deltaCost = normalizeNumber(req.body.deltaCost, 0);
+    const deltaDays = Math.max(0, normalizeNumber(req.body.deltaDays, 0));
+    const createdBy = normalizeText(req.body.createdBy) || "담당자";
+
+    if (!contractTitle) {
+      return res.status(400).json({ ok: false, reason: "계약명을 입력해주세요." });
+    }
+    if (!reason) {
+      return res.status(400).json({ ok: false, reason: "변경 사유를 입력해주세요." });
+    }
+
+    const now = new Date().toISOString();
+    const row = {
+      id: nextChangeOrderId++,
+      contractTitle,
+      customerName,
+      reason,
+      deltaCost,
+      deltaDays,
+      status: "requested",
+      createdBy,
+      createdAt: now,
+      updatedAt: now,
+      history: [{ status: "requested", at: now, by: createdBy, memo: "등록" }]
+    };
+    changeOrderStore.set(row.id, row);
+    return res.json({ ok: true, row });
+  } catch (err) {
+    return res.status(500).json({ ok: false, reason: String(err?.message || err || "변경주문 등록 실패") });
+  }
+});
+
+app.put("/api/change-orders/:id/status", (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const status = normalizeText(req.body.status);
+    const actor = normalizeText(req.body.actor) || "담당자";
+    const memo = normalizeText(req.body.memo);
+
+    if (!changeOrderStatuses.has(status)) {
+      return res.status(400).json({ ok: false, reason: "유효하지 않은 상태입니다." });
+    }
+
+    const row = changeOrderStore.get(id);
+    if (!row) {
+      return res.status(404).json({ ok: false, reason: "변경주문을 찾을 수 없습니다." });
+    }
+
+    const now = new Date().toISOString();
+    row.status = status;
+    row.updatedAt = now;
+    row.history.push({ status, at: now, by: actor, memo: memo || "" });
+    changeOrderStore.set(id, row);
+    return res.json({ ok: true, row });
+  } catch (err) {
+    return res.status(500).json({ ok: false, reason: String(err?.message || err || "상태 변경 실패") });
+  }
+});
+
+app.delete("/api/change-orders/:id", (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!changeOrderStore.has(id)) {
+      return res.status(404).json({ ok: false, reason: "변경주문을 찾을 수 없습니다." });
+    }
+    changeOrderStore.delete(id);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ ok: false, reason: String(err?.message || err || "삭제 실패") });
   }
 });
 
