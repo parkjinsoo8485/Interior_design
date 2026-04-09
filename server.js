@@ -13,7 +13,7 @@ const port = process.env.PORT || 4173;
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use(express.static(__dirname));
+app.use(express.static(path.join(__dirname, "public")));
 
 const BASE_URL = "https://balonaem.com";
 const SESSION_TTL_MS = 30 * 60 * 1000;
@@ -30,6 +30,13 @@ const sessionStore = new Map();
 const changeOrderStore = new Map();
 let nextChangeOrderId = 1;
 const changeOrderStatuses = new Set(["requested", "quoted", "approved", "rejected", "applied"]);
+const LOCAL_USERS = [
+  {
+    id: process.env.LOCAL_LOGIN_ID || "interior_admin_2026",
+    password: process.env.LOCAL_LOGIN_PASSWORD || "InQ!2026#BuildSafe",
+    name: "인테리어 관리자"
+  }
+];
 
 setInterval(() => {
   const now = Date.now();
@@ -81,10 +88,29 @@ function setClientSession(req, patch) {
   });
 }
 
+function isLocalSession(req) {
+  const session = getClientSession(req);
+  return Boolean(session?.authMode === "local" && session?.localLoggedIn === true);
+}
+
+function findLocalUser(id, password) {
+  return LOCAL_USERS.find((user) => user.id === String(id || "") && user.password === String(password || ""));
+}
+
 function authHeaders(req) {
   const session = getClientSession(req);
   if (!session?.phpSess) return {};
   return { Cookie: session.phpSess };
+}
+
+function mockQuery(req, keys = []) {
+  const out = {};
+  keys.forEach((key) => {
+    if (req.query[key] !== undefined && req.query[key] !== null) {
+      out[key] = String(req.query[key]);
+    }
+  });
+  return out;
 }
 
 function parseQueryString(html) {
@@ -221,6 +247,7 @@ function normalizeNumber(val, fallback = 0) {
 }
 
 async function ensureLogin(req) {
+  if (isLocalSession(req)) return true;
   const home = await client.get("/page/home.php", {
     headers: authHeaders(req),
     validateStatus: () => true
@@ -246,9 +273,19 @@ app.use((req, res, next) => {
 
 app.get("/api/health", async (req, res) => {
   try {
+    if (isLocalSession(req)) {
+      const session = getClientSession(req);
+      return res.json({
+        ok: true,
+        loggedIn: true,
+        hasSession: true,
+        userId: session?.userId || "",
+        authMode: "local"
+      });
+    }
     const loggedIn = await ensureLogin(req);
     const session = getClientSession(req);
-    res.json({ ok: true, loggedIn, hasSession: Boolean(session?.phpSess), userId: session?.userId || "" });
+    res.json({ ok: true, loggedIn, hasSession: Boolean(session?.phpSess), userId: session?.userId || "", authMode: "remote" });
   } catch (err) {
     const mapped = parseAxiosError(err);
     res.status(mapped.status).json({ ok: false, reason: mapped.reason });
@@ -258,6 +295,24 @@ app.get("/api/health", async (req, res) => {
 app.post("/api/login", async (req, res) => {
   try {
     const { id, password } = req.body;
+    const localUser = findLocalUser(id, password);
+    if (localUser) {
+      setClientSession(req, {
+        authMode: "local",
+        localLoggedIn: true,
+        phpSess: "",
+        userId: localUser.id,
+        userName: localUser.name
+      });
+      return res.json({
+        check: true,
+        local: true,
+        userId: localUser.id,
+        userName: localUser.name,
+        reason: "로컬 계정 로그인 성공"
+      });
+    }
+
     const response = await client.post(
       "/function/member_func.php?divide=login",
       new URLSearchParams({ U_ID: id || "", U_PASSWORD: password || "" }).toString(),
@@ -273,7 +328,12 @@ app.post("/api/login", async (req, res) => {
     const setCookies = response.headers["set-cookie"] || [];
     const phpSess = setCookies.find((v) => String(v).startsWith("PHPSESSID="));
     if (phpSess) {
-      setClientSession(req, { phpSess: String(phpSess).split(";")[0], userId: String(id || "") });
+      setClientSession(req, {
+        authMode: "remote",
+        localLoggedIn: false,
+        phpSess: String(phpSess).split(";")[0],
+        userId: String(id || "")
+      });
     }
 
     const data = response.data || {};
@@ -286,6 +346,14 @@ app.post("/api/login", async (req, res) => {
 
 app.get("/api/estimate2", async (req, res) => {
   try {
+    if (isLocalSession(req)) {
+      return res.json({
+        ok: true,
+        queryString: mockQuery(req, ["sd", "ed", "keyword", "listup", "page", "cstep"]),
+        totalItems: 0,
+        rows: []
+      });
+    }
     const params = new URLSearchParams();
     ["sd", "ed", "keyword", "listup", "page", "cstep"].forEach((k) => {
       if (req.query[k] !== undefined && req.query[k] !== null) {
@@ -317,6 +385,16 @@ app.get("/api/estimate2", async (req, res) => {
 app.get("/api/contract/list", async (req, res) => {
   try {
     const pageType = String(req.query.pageType || "estimate2");
+    if (isLocalSession(req)) {
+      return res.json({
+        ok: true,
+        queryString: mockQuery(req, ["sd", "ed", "keyword", "listup", "page", "cstep"]),
+        totalItems: 0,
+        headerHtml: "",
+        rows: [],
+        pageType
+      });
+    }
     const pageMap = {
       estimate2: "/page/contract/estimate2.php",
       sample: "/page/contract/sample.php",
@@ -355,6 +433,15 @@ app.get("/api/contract/list", async (req, res) => {
 
 app.get("/api/materials", async (req, res) => {
   try {
+    if (isLocalSession(req)) {
+      return res.json({
+        ok: true,
+        queryString: mockQuery(req, ["keyword", "listup", "page", "mip"]),
+        totalItems: 0,
+        headerHtml: "",
+        rows: []
+      });
+    }
     const params = new URLSearchParams();
     ["keyword", "listup", "page", "mip"].forEach((k) => {
       if (req.query[k] !== undefined && req.query[k] !== null) {
@@ -385,6 +472,15 @@ app.get("/api/materials", async (req, res) => {
 
 app.get("/api/calculate", async (req, res) => {
   try {
+    if (isLocalSession(req)) {
+      return res.json({
+        ok: true,
+        queryString: mockQuery(req, ["keyword", "listup", "page"]),
+        totalItems: 0,
+        headerHtml: "",
+        rows: []
+      });
+    }
     const params = new URLSearchParams();
     ["keyword", "listup", "page"].forEach((k) => {
       if (req.query[k] !== undefined && req.query[k] !== null) {
@@ -411,6 +507,15 @@ app.get("/api/calculate", async (req, res) => {
 
 app.get("/api/vendor", async (req, res) => {
   try {
+    if (isLocalSession(req)) {
+      return res.json({
+        ok: true,
+        queryString: mockQuery(req, ["keyword", "listup", "page"]),
+        totalItems: 0,
+        headerHtml: "",
+        rows: []
+      });
+    }
     const params = new URLSearchParams();
     ["keyword", "listup", "page"].forEach((k) => {
       if (req.query[k] !== undefined && req.query[k] !== null) {
@@ -447,6 +552,9 @@ app.post("/api/vendor/groups", async (req, res) => {
 
 app.post("/api/schedule/events", async (req, res) => {
   try {
+    if (isLocalSession(req)) {
+      return res.json({ check: true, row: [] });
+    }
     const d = String(req.body.d || req.query.d || "");
     const response = await client.post(
       "/function/contract_vendor_func.php?divide=get_event_all",
@@ -473,6 +581,19 @@ app.post("/api/schedule/events", async (req, res) => {
 
 app.get("/api/mypage/summary", async (req, res) => {
   try {
+    if (isLocalSession(req)) {
+      const session = getClientSession(req);
+      return res.json({
+        ok: true,
+        summary: {
+          id: session?.userId || "",
+          name: session?.userName || "로컬 사용자",
+          phone: "",
+          email: "",
+          company: "Local Demo"
+        }
+      });
+    }
     const response = await client.get("/page/mypage/myinfo.php", {
       headers: authHeaders(req),
       validateStatus: () => true
@@ -497,6 +618,13 @@ app.get("/api/mypage/summary", async (req, res) => {
 });
 
 async function postContractAction(req, divide, body) {
+  if (isLocalSession(req)) {
+    const stamp = Date.now();
+    if (divide === "insert_row" || divide === "copy_row") {
+      return { check: true, info: { C_INDEX: stamp } };
+    }
+    return { check: true, info: {} };
+  }
   const response = await client.post(
     `/function/contract_func.php?divide=${divide}`,
     new URLSearchParams(body).toString(),
@@ -517,6 +645,16 @@ async function postContractAction(req, divide, body) {
 }
 
 async function postMaterialsAction(req, divide, body) {
+  if (isLocalSession(req)) {
+    const stamp = Date.now();
+    if (divide === "insert_row") {
+      return { check: true, info: { M_INDEX: stamp } };
+    }
+    if (divide === "use_check") {
+      return { check: true, reason: "" };
+    }
+    return { check: true, info: {} };
+  }
   const response = await client.post(
     `/function/materials_func.php?divide=${divide}`,
     new URLSearchParams(body).toString(),
@@ -537,6 +675,19 @@ async function postMaterialsAction(req, divide, body) {
 }
 
 async function postVendorAction(req, divide, body) {
+  if (isLocalSession(req)) {
+    const stamp = Date.now();
+    if (divide === "insert_row") {
+      return { check: true, info: { V_INDEX: stamp } };
+    }
+    if (divide === "search_subcontractor") {
+      return {
+        check: true,
+        info: { S_INDEX: stamp, S_NAME: "로컬 협력업체", S_PHONE: String(body.S_PHONE || "") }
+      };
+    }
+    return { check: true, info: {} };
+  }
   const response = await client.post(
     `/function/vendor_func.php?divide=${divide}`,
     new URLSearchParams(body).toString(),
@@ -557,6 +708,12 @@ async function postVendorAction(req, divide, body) {
 }
 
 async function postVendorGroupAction(req, divide, body) {
+  if (isLocalSession(req)) {
+    if (divide === "get_group") {
+      return { check: true, row: [] };
+    }
+    return { check: true, row: [] };
+  }
   const response = await client.post(
     `/function/vendor_group_func.php?divide=${divide}`,
     new URLSearchParams(body).toString(),
@@ -993,6 +1150,16 @@ function sanitizeSubpageHtml(html) {
 
 app.get("/api/subpage", async (req, res) => {
   try {
+    if (isLocalSession(req)) {
+      const target = String(req.query.target || "");
+      return res.json({
+        ok: true,
+        title: "로컬 데모 페이지",
+        styleHrefs: [],
+        content: `<div style="padding:16px">로컬 로그인 모드입니다.<br>요청한 원본 경로: ${target || "-"}</div>`,
+        target
+      });
+    }
     const target = String(req.query.target || "");
     if (!target.startsWith("/page/")) {
       return res.status(400).json({ ok: false, reason: "잘못된 서브페이지 경로입니다." });
